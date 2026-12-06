@@ -25,6 +25,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v5
+      - name: Trust Supabase CA (keeps TLS verification on)
+        uses: ./.github/actions/trust-supabase-ca
 
       - name: Setup Node.js
         uses: actions/setup-node@v5
