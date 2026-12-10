@@ -1,4 +1,5 @@
-import { supabase, isSupabaseConfigured, CollegeWithRelations } from './supabase';
+import { supabase, isSupabaseConfigured as supabaseEnvConfigured, CollegeWithRelations } from './supabase';
+import { catalogClient, CATALOG_SOURCE, type CatalogClient } from './catalogClient';
 import { formatCountryName, normalizeCountryCode } from './country';
 import {
   COLLEGE_CARD_COLUMNS,
@@ -38,11 +39,18 @@ interface CanonicalCollegeDetail {
 
 export type CollegeRecord = CollegeWithRelations | CanonicalCollegeDetail;
 
-function requireClient() {
+// VITE_CATALOG_SOURCE=api reads the catalog through the backend
+// (POST /api/catalog/batch), so the database can live on any Postgres host.
+// Anything else keeps the original direct-to-Supabase reads.
+const isSupabaseConfigured = CATALOG_SOURCE === 'api' || supabaseEnvConfigured;
+
+function requireClient(): CatalogClient {
+  if (CATALOG_SOURCE === 'api') return catalogClient;
   if (!supabase) {
-    throw new Error('Supabase client is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
+    throw new Error('Supabase client is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, or VITE_CATALOG_SOURCE=api.');
   }
-  return supabase;
+  // supabase-js exposes a superset of the builder methods CatalogClient declares.
+  return supabase as unknown as CatalogClient;
 }
 
 function timed<T>(label: string, fn: () => Promise<T>): Promise<T> {

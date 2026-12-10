@@ -8,7 +8,7 @@ const securityConfig = require('./config/security');
 const dbManager = require('./config/database');
 const logger = require('./utils/logger');
 const errorHandler = require('./middleware/errorHandler');
-const { apiLimiter } = require('./middleware/rateLimiter');
+const { apiLimiter, createRouteLimiter } = require('./middleware/rateLimiter');
 const { validateStartupSchema } = require('./startup/schemaValidator');
 const { checkSchemaContracts, formatSchemaContractReport } = require('./utils/schemaContractChecker');
 const { requestMetricsMiddleware } = require('./observability');
@@ -58,6 +58,7 @@ const chancesRoutes = require('./routes/chances');
 const discoveryRoutes = require('./routes/discovery');
 const indiaRoutes = require('./routes/india');
 const mastersRoutes = require('./routes/masters');
+const catalogRoutes = require('./routes/catalog');
 
 // Create Express app
 const app = express();
@@ -126,6 +127,19 @@ app.use(express.urlencoded({ extended: true, limit: securityConfig.requestLimits
 
 // Validate Content-Type
 app.use(validateContentType);
+
+// Read-only public catalog (replaces the website's direct Supabase reads).
+// Mounted BEFORE securityValidation and the general apiLimiter on purpose:
+//  - every value in a catalog query is a bound SQL parameter and every
+//    identifier is allowlisted (see routes/catalog.js), so the generic
+//    pattern filter would only block legitimate searches like "St. John's";
+//  - one search keystroke costs 1-2 batched requests, which would exhaust the
+//    100-per-15-min general budget, so it gets its own, larger budget.
+app.use(
+  '/api/catalog',
+  createRouteLimiter(15 * 60 * 1000, 900, 'Too many catalog requests, please slow down'),
+  catalogRoutes,
+);
 
 // Input security validation (injection detection)
 app.use(securityValidation);
