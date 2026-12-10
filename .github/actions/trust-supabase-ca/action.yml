@@ -1,0 +1,23 @@
+name: Trust Supabase CA
+description: >
+  Downloads Supabase's official root CA over verified HTTPS and adds it to the trust
+  store for Node (NODE_EXTRA_CA_CERTS) and libpq (PGSSLROOTCERT) for the rest of the job.
+  Certificate verification stays ON. This only teaches the runner who signed Supabase's
+  database certificate. Fails the job loudly if the CA cannot be fetched or is invalid.
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch and register Supabase root CA
+      shell: bash
+      run: |
+        set -euo pipefail
+        CA_URL="https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt"
+        CA_FILE="${RUNNER_TEMP}/supabase-ca.crt"
+        curl --fail --silent --show-error --location --retry 4 --retry-delay 3 \
+          --proto '=https' --tlsv1.2 "$CA_URL" -o "$CA_FILE"
+        # Must be a real PEM certificate, not an HTML error page.
+        openssl x509 -in "$CA_FILE" -noout -subject -issuer -enddate -fingerprint -sha256
+        openssl x509 -in "$CA_FILE" -noout -checkend 0 >/dev/null
+        echo "NODE_EXTRA_CA_CERTS=${CA_FILE}" >> "$GITHUB_ENV"
+        echo "PGSSLROOTCERT=${CA_FILE}" >> "$GITHUB_ENV"
