@@ -1,9 +1,47 @@
 const { Pool } = require('pg');
 const path = require('path');
 const fs = require('fs');
+const tls = require('tls');
 const logger = require('../utils/logger');
 const config = require('./env');
 const { enableQueryProfiling } = require('../utils/queryProfiler');
+
+// Supabase signs its Postgres certificates with its own root CA, which isn't in
+// Node's default trust store, so strict verification fails with
+// SELF_SIGNED_CERT_IN_CHAIN. The CI workflows fix this with NODE_EXTRA_CA_CERTS
+// (.github/actions/trust-supabase-ca); this does the same for the backend.
+// Verification stays on: we only add Supabase's CA next to the default roots.
+// It has to go into the default store rather than the Pool's `ssl.ca`, because
+// an `sslmode=` in DATABASE_URL replaces the whole `ssl` option in pg.
+// Source: https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt
+// (CN = Supabase Root 2021 CA, expires 2031-04-26).
+const SUPABASE_CA_PATH = path.join(__dirname, '../../certs/supabase-root-2021-ca.crt');
+
+function isSupabaseHost(hostname) {
+  return ['supabase.co', 'supabase.com'].some(
+    (d) => hostname === d || hostname.endsWith(`.${d}`)
+  );
+}
+
+function trustSupabaseCa(dbUrl) {
+  let hostname;
+  try {
+    ({ hostname } = new URL(dbUrl));
+  } catch {
+    return false;
+  }
+  if (!isSupabaseHost(hostname)) return false;
+  if (typeof tls.setDefaultCACertificates !== 'function') {
+    logger.warn('Node lacks tls.setDefaultCACertificates (needs 22.19+); set NODE_EXTRA_CA_CERTS to backend/certs/supabase-root-2021-ca.crt instead');
+    return false;
+  }
+  const current = typeof tls.getCACertificates === 'function'
+    ? tls.getCACertificates('default')
+    : tls.rootCertificates;
+  tls.setDefaultCACertificates([...current, fs.readFileSync(SUPABASE_CA_PATH, 'utf8')]);
+  logger.info('Added Supabase root CA to the TLS trust store');
+  return true;
+}
 
 class DatabaseManager {
   constructor() {
@@ -39,6 +77,8 @@ class DatabaseManager {
           // Unparseable URL — leave isRemoteDb as false
         }
       }
+
+      if (isRemoteDb) trustSupabaseCa(dbUrl);
 
       this.pool = new Pool({
         connectionString: dbUrl,
@@ -317,3 +357,4 @@ function startKeepAlive() {
 module.exports = dbManager;
 module.exports.testConnection = testConnection;
 module.exports.startKeepAlive = startKeepAlive;
+module.exports._internal = { isSupabaseHost, trustSupabaseCa };
